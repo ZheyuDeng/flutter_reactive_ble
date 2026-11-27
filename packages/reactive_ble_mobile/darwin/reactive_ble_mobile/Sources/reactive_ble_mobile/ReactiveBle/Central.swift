@@ -40,6 +40,45 @@ final class Central {
                                         object: nil, userInfo: data)
     }
 
+    private static let strideCharacteristicUUID = CBUUID(string: "beb5483e-36e1-4688-b7f5-ea07361b26a8")
+    private static let leftStrideServiceUUID = CBUUID(string: "4fafc201-1fb5-459e-8fcc-c5c9c331914b")
+    private static let rightStrideServiceUUID = CBUUID(string: "4fafc202-1fb5-459e-8fcc-c5c9c331914b")
+    private var uncertainStrideNotifications = Set<PeripheralID>()
+
+    private func strideSide(of characteristic: CBCharacteristic) -> String? {
+        guard characteristic.uuid == Self.strideCharacteristicUUID,
+              let service = characteristic.service else { return nil }
+        switch service.uuid {
+        case Self.leftStrideServiceUUID: return "left"
+        case Self.rightStrideServiceUUID: return "right"
+        default: return nil
+        }
+    }
+
+    private func traceStrideNotify(_ event: String, characteristic: CBCharacteristic,
+                                   enabled: Bool, error: Error? = nil) {
+        guard let side = strideSide(of: characteristic) else { return }
+        trace(event, device: characteristic.service?.peripheral?.identifier, error: error,
+              fields: ["side": side, "state": enabled ? 1 : 0])
+    }
+
+    private func applyNotifyValue(_ enabled: Bool, to characteristic: CBCharacteristic) -> Bool {
+        guard let peripheral = characteristic.service?.peripheral else { return false }
+        traceStrideNotify("stride_notify_applied", characteristic: characteristic, enabled: enabled)
+        peripheral.setNotifyValue(enabled, for: characteristic)
+        return true
+    }
+
+    private func startNotifyTasks(for key: CharacteristicInstance, characteristic: CBCharacteristic) {
+        let requiresReset = strideSide(of: characteristic) != nil
+            && uncertainStrideNotifications.contains(key.peripheralID)
+        characteristicNotifyRegistry.updateTasksUntilRunning(key: key) { task in
+            task.start(isNotifying: characteristic.isNotifying, requiresReset: requiresReset) {
+                self.applyNotifyValue($0, to: characteristic)
+            }
+        }
+    }
+
     typealias StateChangeHandler = (Central, CBManagerState) -> Void
     typealias DiscoveryHandler = (Central, CBPeripheral, AdvertisementData, RSSI) -> Void
     typealias ConnectionChangeHandler = (Central, CBPeripheral, ConnectionChange) -> Void
@@ -224,19 +263,26 @@ final class Central {
                 )
             },
             onCharacteristicNotificationStateUpdate: papply(weak: self) { central, characteristic, error in
+                central.traceStrideNotify("stride_notify_callback", characteristic: characteristic,
+                                          enabled: characteristic.isNotifying, error: error)
                 guard let q = try? CharacteristicInstance(characteristic)
                 else {
                     return
                 }
 
-                central.characteristicNotifyRegistry.updateTask(
-                    key: q,
-                    action: { $0.complete(error: error) }
-                )
-                central.characteristicNotifyRegistry.updateTasksUntilRunning(
-                    key: q,
-                    action: { $0.start(characteristic: characteristic) }
-                )
+                if central.strideSide(of: characteristic) != nil {
+                    if error != nil && characteristic.isNotifying {
+                        central.uncertainStrideNotifications.insert(q.peripheralID)
+                    } else if !characteristic.isNotifying {
+                        central.uncertainStrideNotifications.remove(q.peripheralID)
+                    }
+                }
+                central.characteristicNotifyRegistry.updateTask(key: q) { task in
+                    task.complete(error: error, isNotifying: characteristic.isNotifying) {
+                        central.applyNotifyValue($0, to: characteristic)
+                    }
+                }
+                central.startNotifyTasks(for: q, characteristic: characteristic)
             },
             onCharacteristicValueUpdate: papply(weak: self) { central, characteristic, error in
                 guard let q = try? CharacteristicInstance(characteristic)
@@ -440,6 +486,7 @@ final class Central {
                 .contains(where: characteristic.properties.contains)
         else { throw Failure.notificationsNotSupported(characteristicInstance) }
 
+        traceStrideNotify("stride_notify_enqueued", characteristic: characteristic, enabled: state.isOn)
         characteristicNotifyRegistry.registerTask(
             key: characteristicInstance,
             params: .init(state: state),
@@ -448,10 +495,7 @@ final class Central {
             }
         )
 
-        characteristicNotifyRegistry.updateTasksUntilRunning(
-            key: characteristicInstance,
-            action: { $0.start(characteristic: characteristic) }
-        )
+        startNotifyTasks(for: characteristicInstance, characteristic: characteristic)
     }
 
     func read(characteristic characteristicInstance: CharacteristicInstance) throws {
@@ -537,6 +581,7 @@ final class Central {
         peripheral.delegate = nil
         activePeripherals[peripheral.identifier] = nil
         restoredPeripherals[peripheral.identifier] = nil
+        uncertainStrideNotifications.remove(peripheral.identifier)
 
         servicesWithCharacteristicsDiscoveryRegistry.updateTasks(
             in: peripheral.identifier,

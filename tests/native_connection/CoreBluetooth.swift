@@ -20,14 +20,17 @@ public protocol CBCentralManagerDelegate: AnyObject {
 public protocol CBPeripheralDelegate: AnyObject {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?)
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?)
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?)
 }
 public final class CBService {
     public var uuid = CBUUID(string: "service"), characteristics: [CBCharacteristic]? = []
     public weak var peripheral: CBPeripheral?
+    public init() {}
 }
 public final class CBCharacteristic {
     public var uuid = CBUUID(string: "characteristic"), properties: CBCharacteristicProperties = [], isNotifying = false, value: Data?
     public weak var service: CBService?
+    public init() {}
 }
 public final class CBPeripheral {
     public let identifier: UUID
@@ -35,10 +38,15 @@ public final class CBPeripheral {
     public weak var delegate: CBPeripheralDelegate?
     public var services: [CBService]? = []
     public var discoveryCalls = 0
+    public var notifyRequests: [Bool] = []
     public init(identifier: UUID = UUID()) { self.identifier = identifier }
     public func discoverServices(_ services: [CBUUID]?) { discoveryCalls += 1 }
     public func discoverCharacteristics(_ characteristics: [CBUUID]?, for service: CBService) {}
-    public func setNotifyValue(_ value: Bool, for characteristic: CBCharacteristic) {}
+    public func setNotifyValue(_ value: Bool, for characteristic: CBCharacteristic) { notifyRequests.append(value) }
+    public func notifyCallback(_ characteristic: CBCharacteristic, isOn: Bool, error: Error? = nil) {
+        characteristic.isNotifying = isOn
+        delegate?.peripheral(self, didUpdateNotificationStateFor: characteristic, error: error)
+    }
     public func readValue(for characteristic: CBCharacteristic) {}
     public func writeValue(_ value: Data, for characteristic: CBCharacteristic, type: CBCharacteristicWriteType) {}
     public func maximumWriteValueLength(for type: CBCharacteristicWriteType) -> Int { 20 }

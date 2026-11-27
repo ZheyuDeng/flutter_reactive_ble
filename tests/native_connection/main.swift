@@ -119,6 +119,49 @@ if !base {
         body(c, m, p)
         print("PASS integrated recovery: \(name)")
     }
+    func connectStride(_ c: Central, _ m: CBCentralManager, _ p: CBPeripheral) -> CBCharacteristic {
+        try! c.connect(to: p.identifier, discover: .all, timeout: 2)
+        m.connected(p)
+        let service = CBService()
+        service.uuid = CBUUID(string: "4fafc201-1fb5-459e-8fcc-c5c9c331914b")
+        service.peripheral = p
+        let stride = CBCharacteristic()
+        stride.uuid = CBUUID(string: "beb5483e-36e1-4688-b7f5-ea07361b26a8")
+        stride.properties = [.notify]
+        stride.isNotifying = true
+        stride.service = service
+        service.characteristics = [stride]
+        p.services = [service]
+        return stride
+    }
+    let disableError = NSError(domain: "CBErrorDomain", code: 0)
+    scenario("a failed stride disable must be acknowledged before re-enabling") { c, m, p in
+        let stride = connectStride(c, m, p)
+        let key = try! CharacteristicInstance(stride)
+        var results = [Bool]()
+        try! c.turnNotifications(.off, for: key) { _, error in results.append(error == nil) }
+        try! c.turnNotifications(.on, for: key) { _, error in results.append(error == nil) }
+        precondition(p.notifyRequests == [false] && results.isEmpty)
+        p.notifyCallback(stride, isOn: true, error: disableError)
+        precondition(p.notifyRequests == [false, false] && results == [false])
+        p.notifyCallback(stride, isOn: false)
+        precondition(p.notifyRequests == [false, false, true] && results == [false])
+        p.notifyCallback(stride, isOn: true)
+        precondition(results == [false, true])
+        try! c.turnNotifications(.on, for: key) { _, error in results.append(error == nil) }
+        precondition(p.notifyRequests == [false, false, true] && results == [false, true, true])
+    }
+    scenario("a second stride disable failure reaches the next subscriber") { c, m, p in
+        let stride = connectStride(c, m, p)
+        let key = try! CharacteristicInstance(stride)
+        var result: Bool?
+        try! c.turnNotifications(.off, for: key) { _, _ in }
+        p.notifyCallback(stride, isOn: true, error: disableError)
+        try! c.turnNotifications(.on, for: key) { _, error in result = error == nil }
+        precondition(p.notifyRequests == [false, false] && result == nil)
+        p.notifyCallback(stride, isOn: true, error: disableError)
+        precondition(p.notifyRequests == [false, false] && result == false)
+    }
     scenario("queue replacement before terminal cleanup on an already-disconnected link") { c, m, p in
         try! c.connect(to: p.identifier, discover: .all, timeout: 2)
         m.connected(p)
