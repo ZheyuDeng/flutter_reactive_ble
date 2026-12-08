@@ -125,9 +125,13 @@ final class Central {
                 !servicesWithCharacteristicsDiscoveryRegistry.hasTask(key: id) {
                 // Connect and discovery already finished, yet Dart still asks:
                 // it missed the connected event (seen on a state-restoration
-                // relaunch). Publish it again instead of leaving Dart waiting.
+                // relaunch). Rediscover and publish again, with that result,
+                // instead of leaving Dart waiting.
                 trace("connected_republished", device: id)
-                onServicesWithCharacteristicsInitialDiscovery(self, peripheral, [])
+                discoverServicesWithCharacteristics(for: peripheral, discover: .all) { central, peripheral, errors in
+                    guard !central.retiringConnections.contains(peripheral.identifier) else { return }
+                    central.onServicesWithCharacteristicsInitialDiscovery(central, peripheral, errors)
+                }
             } else {
                 connectRegistry.updateTask(key: id, action: { $0.handleConnectionChange(.connected) })
             }

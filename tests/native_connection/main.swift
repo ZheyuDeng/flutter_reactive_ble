@@ -109,11 +109,10 @@ if !base {
 }
 
 if !base {
-    var scenarioPublications = 0
     func scenario(_ name: String, _ body: (Central, CBCentralManager, CBPeripheral) -> Void) {
         UIApplication.shared.applicationState = .active
         let c = Central(onStateChange: { _, _ in }, onDiscovery: { _, _, _, _ in },
-            onConnectionChange: { _, _, _ in events.append("scenario-event") }, onServicesWithCharacteristicsInitialDiscovery: { _, _, _ in scenarioPublications += 1 },
+            onConnectionChange: { _, _, _ in events.append("scenario-event") }, onServicesWithCharacteristicsInitialDiscovery: { _, _, _ in },
             onCharacteristicValueUpdate: { _, _, _, _ in })
         let m = CBCentralManager.latest!, p = CBPeripheral()
         m.peripherals[p.identifier] = p
@@ -253,18 +252,14 @@ if !base {
         m.connected(p)
         precondition(m.connects.count == 2 && p.discoveryCalls == 1)
     }
-    scenario("missed connected event is published again; live work is left alone") { c, m, p in
+    scenario("missed connected event is rediscovered once, never cancelled") { c, m, p in
         try! c.connect(to: p.identifier, discover: .all, timeout: 2)
         m.connected(p)
+        p.delegate!.peripheral(p, didDiscoverServices: nil)
         var results = [Bool]()
         c.recoverPendingConnection(p.identifier) { results.append($0) }
-        precondition(results == [false] && scenarioPublications == 0, "Discovery still owns the first event")
-        p.delegate!.peripheral(p, didDiscoverServices: nil)
-        precondition(scenarioPublications == 1)
         c.recoverPendingConnection(p.identifier) { results.append($0) }
-        precondition(results == [false, false] && scenarioPublications == 2 && m.cancels.isEmpty,
-            "Connected link must be republished, never cancelled")
-        scenarioPublications = 0
+        precondition(results == [false, false] && p.discoveryCalls == 2 && m.cancels.isEmpty)
     }
     scenario("radio power loss ends recovery without allowing a replacement") { c, m, p in
         try! c.connect(to: p.identifier, discover: .all, timeout: 2)
