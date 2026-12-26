@@ -247,6 +247,12 @@ final class Central {
                     central.finishRetiringConnection(peripheral, change: change)
                     return
                 }
+                if case .connected = change, central.activePeripherals[peripheral.identifier] == nil,
+                   central.restoredPeripherals[peripheral.identifier] == nil {
+                    // A cancel we stopped waiting for still connected: nobody owns it.
+                    central.centralManager.cancelPeripheralConnection(peripheral)
+                    return
+                }
                 central.connectRegistry.updateTask(
                     key: peripheral.identifier,
                     action: { $0.handleConnectionChange(change) }
