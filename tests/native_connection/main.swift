@@ -215,14 +215,15 @@ if !base {
     }
     scenario("a cancelled connect iOS never answers releases handoff after 2 s, not before") { c, m, p in
         try! c.connect(to: p.identifier, discover: .all, timeout: 2)
-        p.state = .disconnected
         var results = [Bool]()
         c.recoverPendingConnection(p.identifier) { results.append($0) }
-        try! c.connect(to: p.identifier, discover: .all, timeout: 2)
         wait(1.5)
-        precondition(results.isEmpty && m.connects.count == 1)
+        precondition(results.isEmpty)
         wait(0.7)
-        precondition(results == [false] && m.connects.count == 2)
+        precondition(results == [true]) // still .disconnecting: iOS never answered
+        c.disconnect(from: p.identifier); try! c.connect(to: p.identifier, discover: .all, timeout: 2)
+        wait(2.2)
+        precondition(m.connects.count == 2, "Dart's follow-up disconnect stranded the pod again")
         m.connected(p)
         precondition(p.discoveryCalls == 1)
     }

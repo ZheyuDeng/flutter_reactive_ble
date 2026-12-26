@@ -439,17 +439,21 @@ final class Central {
             restoredPeripherals[peripheralID] == nil { return }
         retiringConnections.insert(peripheralID)
         // Even .disconnected can precede a queued terminal delegate callback.
-        // Only that callback releases ownership and authorizes a replacement.
+        // Only that callback releases ownership and authorizes a replacement,
+        // or, for a link that was not up, 2 s without one (below).
+        let wasUp = peripheral.state == .connected
         var cancelledTask = false
         connectRegistry.updateTask(key: peripheralID) {
             cancelledTask = true
             return $0.cancel(centralManager: centralManager, peripheral: peripheral, error: nil)
         }
-        if !cancelledTask { centralManager.cancelPeripheralConnection(peripheral); return }
-        // A connect cancelled right after it was issued can get no callback from
-        // iOS at all (rig 2026-12-26: none in 15 min, while a cancel later in the
-        // attempt is answered in ms). Without one this peripheral stays retiring
-        // and every later connect waits behind it until the app restarts.
+        if !cancelledTask { centralManager.cancelPeripheralConnection(peripheral) }
+        // A live link is always answered. A connect cancelled right after it was
+        // issued can get no callback from iOS at all (rig 2026-12-26: none in
+        // 15 min, while a cancel later in the attempt is answered in ms). Without
+        // one this peripheral stays retiring and every later connect waits
+        // behind it until the app restarts.
+        guard !wasUp else { return }
         let check = UUID()
         silentCancelChecks[peripheralID] = check
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak peripheral] in
@@ -457,7 +461,8 @@ final class Central {
                   self.silentCancelChecks[peripheralID] == check,
                   self.retiringConnections.contains(peripheralID),
                   peripheral.state != .connected else { return }
-            self.trace("retire_no_callback", device: peripheralID)
+            self.trace("retire_no_callback", device: peripheralID,
+                       fields: ["state": peripheral.state.rawValue])
             self.finishRetiringConnection(peripheral, change: .failedToConnect(nil))
         }
     }
