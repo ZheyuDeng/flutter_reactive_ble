@@ -462,7 +462,7 @@ final class Central {
                   self.retiringConnections.contains(peripheralID),
                   peripheral.state != .connected else { return }
             self.trace("retire_no_callback", device: peripheralID,
-                       fields: ["state": peripheral.state.rawValue])
+                       fields: ["state": String(describing: peripheral.state)])
             self.finishRetiringConnection(peripheral, change: .failedToConnect(nil))
         }
     }

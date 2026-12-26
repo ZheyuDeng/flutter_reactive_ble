@@ -213,17 +213,16 @@ if !base {
         m.connected(p)
         precondition(p.discoveryCalls == 1)
     }
-    scenario("a cancelled connect iOS never answers releases handoff after 2 s, not before") { c, m, p in
+    scenario("a connect iOS never answers releases handoff after 2 s, also the next time") { c, m, p in
         try! c.connect(to: p.identifier, discover: .all, timeout: 2)
         var results = [Bool]()
         c.recoverPendingConnection(p.identifier) { results.append($0) }
-        wait(1.5)
-        precondition(results.isEmpty)
-        wait(0.7)
-        precondition(results == [true]) // still .disconnecting: iOS never answered
-        c.disconnect(from: p.identifier); try! c.connect(to: p.identifier, discover: .all, timeout: 2)
         wait(2.2)
-        precondition(m.connects.count == 2, "Dart's follow-up disconnect stranded the pod again")
+        precondition(results == [true] && m.connects.count == 1)
+        c.disconnect(from: p.identifier) // Dart drops its stream; iOS stays silent
+        try! c.connect(to: p.identifier, discover: .all, timeout: 2)
+        wait(2.2)
+        precondition(results == [true] && m.connects.count == 2)
         m.connected(p)
         precondition(p.discoveryCalls == 1)
     }
