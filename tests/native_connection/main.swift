@@ -213,15 +213,15 @@ if !base {
         m.connected(p)
         precondition(p.discoveryCalls == 1)
     }
-    scenario("missing terminal callback fails closed; a late callback still releases handoff") { c, m, p in
+    scenario("a cancelled connect iOS never answers releases handoff after 2 s, not before") { c, m, p in
         try! c.connect(to: p.identifier, discover: .all, timeout: 2)
         p.state = .disconnected
         var results = [Bool]()
         c.recoverPendingConnection(p.identifier) { results.append($0) }
         try! c.connect(to: p.identifier, discover: .all, timeout: 2)
-        wait(5.1)
-        precondition(results == [false] && m.connects.count == 1)
-        m.disconnected(p)
+        wait(1.5)
+        precondition(results.isEmpty && m.connects.count == 1)
+        wait(0.7)
         precondition(results == [false] && m.connects.count == 2)
         m.connected(p)
         precondition(p.discoveryCalls == 1)
