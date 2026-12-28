@@ -247,6 +247,27 @@ if !base {
         wait(2.2)
         precondition(m.connects == [id] && c.activePeripherals[id] === p)
     }
+    for failed in [false, true] {
+        scenario("a late terminal callback cannot close a replacement (failed=\(failed))") { c, m, p in
+            try! c.connect(to: p.identifier, discover: .all, timeout: 5)
+            try! c.connect(to: p.identifier, discover: .all, timeout: 5)
+            wait(2.2)
+            let published = events.count
+            precondition(m.connects.count == 2)
+            if failed { m.failed(p) } else { m.disconnected(p) }
+            precondition(c.activePeripherals[p.identifier] === p && events.count == published)
+            precondition(m.connects.count == 3 && p.state == .connecting)
+            if failed {
+                m.failed(p)
+                precondition(c.activePeripherals.isEmpty && events.count == published + 1)
+            } else {
+                m.connected(p)
+                precondition(p.discoveryCalls == 1)
+                m.disconnected(p)
+                precondition(c.activePeripherals.isEmpty)
+            }
+        }
+    }
     scenario("late native success is preserved before its delegate callback") { c, m, p in
         try! c.connect(to: p.identifier, discover: .all, timeout: 0.02)
         p.state = .connected

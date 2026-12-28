@@ -100,6 +100,7 @@ final class Central {
     private var retiringConnections = Set<PeripheralID>()
     private var pendingConnections = [PeripheralID: () -> Void]()
     private var silentCancelChecks = [PeripheralID: UUID]()
+    private var unacknowledgedCancels = Set<PeripheralID>()
     private let servicesWithCharacteristicsDiscoveryRegistry = PeripheralTaskRegistry<ServicesWithCharacteristicsDiscoveryTaskController>()
     private let characteristicNotifyRegistry = PeripheralTaskRegistry<CharacteristicNotifyTaskController>()
     private let characteristicWriteRegistry = PeripheralTaskRegistry<CharacteristicWriteTaskController>()
@@ -179,6 +180,22 @@ final class Central {
         }
     }
 
+    // CoreBluetooth reports a peripheral, not which connect attempt ended.
+    // After a timed handoff the first terminal event can still belong to the
+    // old cancel. Keep a pending replacement's task and original deadline.
+    private func consumeLateTerminal(_ peripheral: CBPeripheral) -> Bool {
+        let id = peripheral.identifier
+        guard unacknowledgedCancels.remove(id) != nil else { return false }
+        if retiringConnections.contains(id) { return false }
+        guard let current = activePeripherals[id] else { return restoredPeripherals[id] == nil }
+        if current !== peripheral || current.state == .connected { return true }
+        guard connectRegistry.hasTask(key: id), state == .poweredOn else { return false }
+        // A real failure looks identical here. Reissue only once if the radio
+        // no longer has a pending connect. The next failure propagates normally.
+        if current.state == .disconnected { centralManager.connect(current) }
+        return true
+    }
+
     // Peripherals iOS handed back on a state-restoration relaunch. Held only so
     // CoreBluetooth keeps their links until Dart connects to them again.
     private var restoredPeripherals = [PeripheralID: CBPeripheral]()
@@ -222,6 +239,7 @@ final class Central {
                     }
                     central.retiringConnections.removeAll()
                     central.silentCancelChecks.removeAll()
+                    central.unacknowledgedCancels.removeAll()
                 }
                 onStateChange(central, state)
             },
@@ -234,8 +252,10 @@ final class Central {
                     central.trace("did_connect", device: peripheral.identifier)
                 case .failedToConnect(let error):
                     central.trace("did_fail_to_connect", device: peripheral.identifier, error: error)
+                    if central.consumeLateTerminal(peripheral) { return }
                 case .disconnected(let error):
                     central.trace("did_disconnect", device: peripheral.identifier, error: error)
+                    if central.consumeLateTerminal(peripheral) { return }
                 }
                 if central.retiringConnections.contains(peripheral.identifier) {
                     if case .connected = change {
@@ -471,6 +491,7 @@ final class Central {
                   peripheral.state != .connected else { return }
             self.trace("retire_no_callback", device: peripheralID,
                        fields: ["state": peripheral.state.rawValue])
+            self.unacknowledgedCancels.insert(peripheralID)
             self.finishRetiringConnection(peripheral, change: .failedToConnect(nil))
         }
     }
