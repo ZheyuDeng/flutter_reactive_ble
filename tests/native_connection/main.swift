@@ -228,6 +228,25 @@ if !base {
         m.connected(p)
         precondition(p.discoveryCalls == 1)
     }
+    scenario("a repeated cancel survives CoreBluetooth replacing the peripheral object") { c, m, p in
+        let id = p.identifier
+        let observer = NotificationCenter.default.addObserver(
+            forName: Notification.Name("striv.ble.nativeDiagnostic"), object: nil, queue: nil
+        ) { note in
+            guard note.userInfo?["event"] as? String == "retire_no_callback",
+                  note.userInfo?["device_id"] as? String == id.uuidString else { return }
+            precondition(note.userInfo?["state"] as? Int == CBPeripheralState.disconnecting.rawValue)
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        // Dart cancels after the first handoff released its active reference.
+        m.peripherals[id] = CBPeripheral(identifier: id)
+        m.peripherals[id]?.state = .disconnecting
+        c.disconnect(from: id)
+        m.peripherals[id] = p
+        try! c.connect(to: id, discover: .all, timeout: 5)
+        wait(2.2)
+        precondition(m.connects == [id] && c.activePeripherals[id] === p)
+    }
     scenario("late native success is preserved before its delegate callback") { c, m, p in
         try! c.connect(to: p.identifier, discover: .all, timeout: 0.02)
         p.state = .connected

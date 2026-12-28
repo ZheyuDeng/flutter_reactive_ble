@@ -462,13 +462,15 @@ final class Central {
         guard !wasUp else { return }
         let check = UUID()
         silentCancelChecks[peripheralID] = check
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak peripheral] in
-            guard let self = self, let peripheral = peripheral,
+        // A second cancel can outlive the active link's reference. Keep its
+        // peripheral until this check can release the queued replacement.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self = self,
                   self.silentCancelChecks[peripheralID] == check,
                   self.retiringConnections.contains(peripheralID),
                   peripheral.state != .connected else { return }
             self.trace("retire_no_callback", device: peripheralID,
-                       fields: ["state": String(describing: peripheral.state)])
+                       fields: ["state": peripheral.state.rawValue])
             self.finishRetiringConnection(peripheral, change: .failedToConnect(nil))
         }
     }
