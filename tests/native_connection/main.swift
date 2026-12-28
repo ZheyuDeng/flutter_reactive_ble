@@ -252,6 +252,21 @@ if !base {
         wait(2.2)
         precondition(m.connects == [id] && c.activePeripherals[id] === p)
     }
+    scenario("a late success cannot complete a different object with the same ID") { c, m, old in
+        let id = old.identifier, next = CBPeripheral(identifier: old.identifier)
+        try! c.connect(to: id, discover: .all, timeout: 5)
+        c.disconnect(from: id)
+        m.peripherals[id] = next
+        try! c.connect(to: id, discover: .all, timeout: 5)
+        wait(2.2)
+        let published = events.count
+        m.connected(old)
+        precondition(old.state == .disconnecting && next.discoveryCalls == 0 && events.count == published)
+        m.disconnected(old)
+        precondition(c.activePeripherals[id] === next && events.count == published)
+        m.connected(next)
+        precondition(next.discoveryCalls == 1)
+    }
     for failed in [false, true] {
         scenario("a late terminal callback cannot close a replacement (failed=\(failed))") { c, m, p in
             try! c.connect(to: p.identifier, discover: .all, timeout: 5)
