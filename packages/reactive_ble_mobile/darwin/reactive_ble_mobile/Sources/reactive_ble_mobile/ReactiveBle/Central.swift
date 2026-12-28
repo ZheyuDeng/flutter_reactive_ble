@@ -100,7 +100,7 @@ final class Central {
     private var retiringConnections = Set<PeripheralID>()
     private var pendingConnections = [PeripheralID: () -> Void]()
     private var silentCancelChecks = [PeripheralID: UUID]()
-    private var unacknowledgedCancels = Set<PeripheralID>()
+    private var unacknowledgedCancels = [PeripheralID: Int]()
     private let servicesWithCharacteristicsDiscoveryRegistry = PeripheralTaskRegistry<ServicesWithCharacteristicsDiscoveryTaskController>()
     private let characteristicNotifyRegistry = PeripheralTaskRegistry<CharacteristicNotifyTaskController>()
     private let characteristicWriteRegistry = PeripheralTaskRegistry<CharacteristicWriteTaskController>()
@@ -181,17 +181,20 @@ final class Central {
     }
 
     // CoreBluetooth reports a peripheral, not which connect attempt ended.
-    // After a timed handoff the first terminal event can still belong to the
-    // old cancel. Keep a pending replacement's task and original deadline.
+    // Match terminal events to timed-out cancels oldest first. A newer
+    // cancellation still has its own callback or two-second check to run.
     private func consumeLateTerminal(_ peripheral: CBPeripheral) -> Bool {
         let id = peripheral.identifier
-        guard unacknowledgedCancels.remove(id) != nil else { return false }
-        if retiringConnections.contains(id) { return false }
+        guard let count = unacknowledgedCancels.removeValue(forKey: id) else { return false }
+        // A live link has no fallback timer. Its disconnect ends the chain.
+        if retiringConnections.contains(id) && silentCancelChecks[id] == nil { return false }
+        if count > 1 { unacknowledgedCancels[id] = count - 1 }
+        if silentCancelChecks[id] != nil { return true }
         guard let current = activePeripherals[id] else { return restoredPeripherals[id] == nil }
         if current !== peripheral || current.state == .connected { return true }
         guard connectRegistry.hasTask(key: id), state == .poweredOn else { return false }
-        // A real failure looks identical here. Reissue only once if the radio
-        // no longer has a pending connect. The next failure propagates normally.
+        // A real failure looks identical. Reissue at most once per timed-out
+        // cancel, keeping the replacement's original task and deadline.
         if current.state == .disconnected { centralManager.connect(current) }
         return true
     }
@@ -282,6 +285,7 @@ final class Central {
                 case .connected:
                     break
                 case .failedToConnect(let error), .disconnected(let error):
+                    central.unacknowledgedCancels[peripheral.identifier] = nil
                     central.eject(peripheral, error: error ?? PluginError.connectionLost)
                 }
 
@@ -491,7 +495,7 @@ final class Central {
                   peripheral.state != .connected else { return }
             self.trace("retire_no_callback", device: peripheralID,
                        fields: ["state": peripheral.state.rawValue])
-            self.unacknowledgedCancels.insert(peripheralID)
+            self.unacknowledgedCancels[peripheralID, default: 0] += 1
             self.finishRetiringConnection(peripheral, change: .failedToConnect(nil))
         }
     }

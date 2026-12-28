@@ -227,6 +227,11 @@ if !base {
         precondition(results == [true] && m.connects.count == 2)
         m.connected(p)
         precondition(p.discoveryCalls == 1)
+        try! c.connect(to: p.identifier, discover: .all, timeout: 2)
+        m.disconnected(p) // A live link's cancellation has no fallback timer.
+        precondition(m.connects.count == 3)
+        m.failed(p)
+        precondition(c.activePeripherals.isEmpty && m.connects.count == 3)
     }
     scenario("a repeated cancel survives CoreBluetooth replacing the peripheral object") { c, m, p in
         let id = p.identifier
@@ -266,6 +271,23 @@ if !base {
                 m.disconnected(p)
                 precondition(c.activePeripherals.isEmpty)
             }
+        }
+    }
+    for bothLate in [false, true] {
+        scenario("each silent cancel protects one handoff (bothLate=\(bothLate))") { c, m, p in
+            func connect() { try! c.connect(to: p.identifier, discover: .all, timeout: 5) }
+            connect()
+            connect()
+            wait(2.2)
+            connect()
+            let published = events.count
+            if bothLate { wait(2.2) }
+            m.failed(p)
+            precondition(m.connects.count == (bothLate ? 4 : 2))
+            m.disconnected(p)
+            precondition(m.connects.count == (bothLate ? 5 : 3) && events.count == published)
+            m.connected(p)
+            precondition(p.discoveryCalls == 1)
         }
     }
     scenario("late native success is preserved before its delegate callback") { c, m, p in
