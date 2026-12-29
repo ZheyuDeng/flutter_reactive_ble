@@ -189,6 +189,18 @@ class DeviceConnectorTest {
     }
 
     @Test
+    fun `repeated disconnect emits only one terminal update`() {
+        every { device.connectionState } returns RxBleConnection.RxBleConnectionState.CONNECTED
+        every { device.establishConnection(any()) } returns Observable.just(connection)
+        sut.connection.test()
+        sut.disconnectDevice(deviceId)
+        sut.disconnectDevice(deviceId)
+        verify(exactly = 1) {
+            updateListener.invoke(ConnectionUpdateSuccess(deviceId, ConnectionState.DISCONNECTED.code))
+        }
+    }
+
+    @Test
     @DisplayName("Dispose observable in case disconnecting")
     fun disposeOnDisconnect() {
         every { device.connectionState }.returns(RxBleConnection.RxBleConnectionState.DISCONNECTED)

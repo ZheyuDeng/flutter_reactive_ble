@@ -28,8 +28,7 @@ import io.reactivex.Completable
 import io.reactivex.Observable
 import io.reactivex.Single
 import io.reactivex.disposables.CompositeDisposable
-import io.reactivex.subjects.PublishSubject
-import io.reactivex.subjects.Subject
+import io.reactivex.subjects.BehaviorSubject
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.collections.component1
@@ -41,17 +40,17 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
     private val allConnections = CompositeDisposable()
 
     companion object {
-        // Share events across background isolates, but never replay a previous
-        // connection's terminal event to a newly opened event channel.
-        private val connectionUpdates: Subject<ConnectionUpdate> =
-            PublishSubject.create<ConnectionUpdate>().toSerialized()
+        // The channel can subscribe after the connection starts. Retain the
+        // latest update across background isolates so CONNECTING is not lost.
+        private val connectionUpdates: BehaviorSubject<ConnectionUpdate> =
+            BehaviorSubject.create()
 
         lateinit var rxBleClient: RxBleClient
             internal set
         internal var activeConnections = mutableMapOf<String, DeviceConnector>()
     }
 
-    override val connectionUpdateSubject: Subject<ConnectionUpdate>
+    override val connectionUpdateSubject: BehaviorSubject<ConnectionUpdate>
         get() = connectionUpdates
 
     override fun initializeClient() {
@@ -109,19 +108,8 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
     ) {
         allConnections.add(
             getConnection(deviceId, timeout)
-                .subscribe({ result ->
-                    when (result) {
-                        is EstablishedConnection -> {
-                        }
-                        is EstablishConnectionFailure -> {
-                            connectionUpdates.onNext(
-                                ConnectionUpdateError(
-                                    deviceId,
-                                    result.errorMessage,
-                                ),
-                            )
-                        }
-                    }
+                .subscribe({
+                    // DeviceConnector publishes connection results exactly once.
                 }, { error ->
                     connectionUpdates.onNext(
                         ConnectionUpdateError(
@@ -140,8 +128,12 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
     }
 
     override fun disconnectAllDevices() {
-        activeConnections.forEach { (device, connector) -> connector.disconnectDevice(device) }
-        allConnections.dispose()
+        val oldConnections = activeConnections.toMap()
+        activeConnections.clear()
+        oldConnections.forEach { (device, connector) -> connector.disconnectDevice(device) }
+        // Event channels may be opened again. dispose() permanently rejects
+        // every later connection subscription; clear() keeps the container usable.
+        allConnections.clear()
     }
 
     override fun clearGattCache(deviceId: String): Completable =

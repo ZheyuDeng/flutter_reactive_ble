@@ -14,6 +14,7 @@ import io.reactivex.disposables.Disposable
 import io.reactivex.functions.Function
 import io.reactivex.subjects.BehaviorSubject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class DeviceConnector(
     private val device: RxBleDevice,
@@ -29,6 +30,7 @@ internal class DeviceConnector(
     private val connectDeviceSubject = BehaviorSubject.create<EstablishConnectionResult>()
 
     private var timestampEstablishConnection: Long = 0
+    private val disconnectRequested = AtomicBoolean(false)
 
     @VisibleForTesting
     internal var connectionDisposable: Disposable? = null
@@ -44,7 +46,7 @@ internal class DeviceConnector(
 
     internal val connection by lazyConnection
 
-    private val connectionStatusUpdates by lazy {
+    private val connectionStatusUpdatesLazy = lazy {
         device.observeConnectionStateChanges()
             .startWith(device.connectionState)
             .map<ConnectionUpdate> { ConnectionUpdateSuccess(device.macAddress, it.toConnectionState().code) }
@@ -56,12 +58,19 @@ internal class DeviceConnector(
                 )
             }
             .subscribe {
-                updateListeners.invoke(it)
+                if (!disconnectRequested.get()) updateListeners.invoke(it)
             }
     }
+    private val connectionStatusUpdates by connectionStatusUpdatesLazy
 
     internal fun disconnectDevice(deviceId: String) {
+        if (!disconnectRequested.compareAndSet(false, true)) return
         val diff = System.currentTimeMillis() - timestampEstablishConnection
+        // Publish the terminal state once, before a new attempt can start.
+        // Delaying this event would let it terminate a newer connection.
+        sendDisconnectedUpdate(deviceId)
+        // A cancelled pending attempt must not leave the queue blocked.
+        connectionQueue.removeFromQueue(device.macAddress)
 
         /*
         in order to prevent Android from ignoring disconnects we add a delay when we try to
@@ -70,11 +79,9 @@ internal class DeviceConnector(
         if (diff < DeviceConnector.Companion.minTimeMsBeforeDisconnectingIsAllowed) {
             Single.timer(DeviceConnector.Companion.minTimeMsBeforeDisconnectingIsAllowed - diff, TimeUnit.MILLISECONDS)
                 .doFinally {
-                    sendDisconnectedUpdate(deviceId)
                     disposeSubscriptions()
                 }.subscribe()
         } else {
-            sendDisconnectedUpdate(deviceId)
             disposeSubscriptions()
         }
     }
@@ -86,14 +93,7 @@ internal class DeviceConnector(
     private fun disposeSubscriptions() {
         connectionDisposable?.dispose()
         connectDeviceSubject.onComplete()
-        connectionStatusUpdates.dispose()
-        // removeFromQueue otherwise only fires in establishConnection's
-        // doOnNext/doOnError, i.e. when a connection RESULT is emitted. A connect
-        // disposed BEFORE it resolves (e.g. cancelled while still connecting to an
-        // absent peripheral) tears down the chain without ever emitting, so its
-        // deviceId is stranded at the head of the queue and every later connect to
-        // a DIFFERENT device blocks forever in waitUntilFirstOfQueue. Dequeue here.
-        connectionQueue.removeFromQueue(device.macAddress)
+        if (connectionStatusUpdatesLazy.isInitialized()) connectionStatusUpdates.dispose()
     }
 
     private fun establishConnection(rxBleDevice: RxBleDevice): Disposable {
@@ -123,16 +123,20 @@ internal class DeviceConnector(
                 )
             }
             .doOnNext {
-                // Trigger side effect by calling the lazy initialization of this property so
-                // listening to changes starts.
-                connectionStatusUpdates
-                timestampEstablishConnection = System.currentTimeMillis()
+                if (disconnectRequested.get()) return@doOnNext
+                // A failed attempt has no live connection to observe. Starting
+                // the status stream here would emit a second disconnected event.
+                if (it is EstablishedConnection) {
+                    connectionStatusUpdates
+                    timestampEstablishConnection = System.currentTimeMillis()
+                }
                 connectionQueue.removeFromQueue(deviceId)
                 if (it is EstablishConnectionFailure) {
                     updateListeners.invoke(ConnectionUpdateError(deviceId, it.errorMessage))
                 }
             }
             .doOnError {
+                if (disconnectRequested.get()) return@doOnError
                 connectionQueue.removeFromQueue(deviceId)
                 updateListeners.invoke(
                     ConnectionUpdateError(

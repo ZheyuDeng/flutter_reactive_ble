@@ -7,12 +7,12 @@ import com.signify.hue.flutterreactiveble.utils.Duration
 import io.reactivex.Completable
 import io.reactivex.Observable
 import io.reactivex.Single
-import io.reactivex.subjects.Subject
+import io.reactivex.subjects.BehaviorSubject
 import java.util.UUID
 
 @Suppress("TooManyFunctions")
 interface BleClient {
-    val connectionUpdateSubject: Subject<ConnectionUpdate>
+    val connectionUpdateSubject: BehaviorSubject<ConnectionUpdate>
 
     fun initializeClient()
 
