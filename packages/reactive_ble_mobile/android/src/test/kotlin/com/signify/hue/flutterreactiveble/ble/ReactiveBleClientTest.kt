@@ -124,6 +124,22 @@ class ReactiveBleClientTest {
         }
     }
 
+    @Test
+    fun `new event channel does not replay old device state`() {
+        val oldChannel = sut.connectionUpdateSubject.test()
+        val disconnected = ConnectionUpdateSuccess("test", 0)
+        sut.connectionUpdateSubject.onNext(disconnected)
+        oldChannel.assertValue(disconnected)
+        oldChannel.dispose()
+
+        val newChannel = sut.connectionUpdateSubject.test()
+        newChannel.assertNoValues()
+        val connecting = ConnectionUpdateSuccess("test", 1)
+        sut.connectionUpdateSubject.onNext(connecting)
+        newChannel.assertValue(connecting)
+        newChannel.dispose()
+    }
+
     @Nested
     @DisplayName("Writing reading and subscribing to characteristics")
     inner class BleOperationsTest {

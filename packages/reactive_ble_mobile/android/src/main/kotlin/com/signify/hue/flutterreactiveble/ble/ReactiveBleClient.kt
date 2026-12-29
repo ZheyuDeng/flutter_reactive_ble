@@ -28,7 +28,8 @@ import io.reactivex.Completable
 import io.reactivex.Observable
 import io.reactivex.Single
 import io.reactivex.disposables.CompositeDisposable
-import io.reactivex.subjects.BehaviorSubject
+import io.reactivex.subjects.PublishSubject
+import io.reactivex.subjects.Subject
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.collections.component1
@@ -40,18 +41,18 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
     private val allConnections = CompositeDisposable()
 
     companion object {
-        // this needs to be in companion update since background isolates respawn the event channels
-        // Fix for https://github.com/PhilipsHue/flutter_reactive_ble/issues/277
-        private val connectionUpdateBehaviorSubject: BehaviorSubject<ConnectionUpdate> =
-            BehaviorSubject.create()
+        // Share events across background isolates, but never replay a previous
+        // connection's terminal event to a newly opened event channel.
+        private val connectionUpdates: Subject<ConnectionUpdate> =
+            PublishSubject.create<ConnectionUpdate>().toSerialized()
 
         lateinit var rxBleClient: RxBleClient
             internal set
         internal var activeConnections = mutableMapOf<String, DeviceConnector>()
     }
 
-    override val connectionUpdateSubject: BehaviorSubject<ConnectionUpdate>
-        get() = connectionUpdateBehaviorSubject
+    override val connectionUpdateSubject: Subject<ConnectionUpdate>
+        get() = connectionUpdates
 
     override fun initializeClient() {
         activeConnections = mutableMapOf()
@@ -113,7 +114,7 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
                         is EstablishedConnection -> {
                         }
                         is EstablishConnectionFailure -> {
-                            connectionUpdateBehaviorSubject.onNext(
+                            connectionUpdates.onNext(
                                 ConnectionUpdateError(
                                     deviceId,
                                     result.errorMessage,
@@ -122,7 +123,7 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
                         }
                     }
                 }, { error ->
-                    connectionUpdateBehaviorSubject.onNext(
+                    connectionUpdates.onNext(
                         ConnectionUpdateError(
                             deviceId,
                             error?.message
@@ -276,7 +277,7 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
     internal open fun createDeviceConnector(
         device: RxBleDevice,
         timeout: Duration,
-    ) = DeviceConnector(device, timeout, connectionUpdateBehaviorSubject::onNext, connectionQueue)
+    ) = DeviceConnector(device, timeout, connectionUpdates::onNext, connectionQueue)
 
     private fun getConnection(
         deviceId: String,
