@@ -147,6 +147,16 @@ class DeviceConnectorTest {
         }
 
         @Test
+        fun `disconnect after failed attempt does not publish a second terminal event`() {
+            sut.connection.test()
+            sut.disconnectDevice(deviceId)
+            verify(exactly = 1) { updateListener.invoke(ConnectionUpdateError(deviceId, errorMessage)) }
+            verify(exactly = 0) {
+                updateListener.invoke(ConnectionUpdateSuccess(deviceId, ConnectionState.DISCONNECTED.code))
+            }
+        }
+
+        @Test
         @DisplayName("Remove device from queue")
         fun removeDeviceFromQueue() {
             sut.connection.test()
@@ -204,6 +214,7 @@ class DeviceConnectorTest {
     @DisplayName("Dispose observable in case disconnecting")
     fun disposeOnDisconnect() {
         every { device.connectionState }.returns(RxBleConnection.RxBleConnectionState.DISCONNECTED)
+        every { device.establishConnection(any()) } returns Observable.never()
 
         sut.connection.test()
 

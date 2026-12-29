@@ -31,6 +31,18 @@ internal class DeviceConnector(
 
     private var timestampEstablishConnection: Long = 0
     private val disconnectRequested = AtomicBoolean(false)
+    private val terminalPublished = AtomicBoolean(false)
+
+    private fun publishUpdate(update: ConnectionUpdate) {
+        val isTerminal = update is ConnectionUpdateError ||
+            (update is ConnectionUpdateSuccess && update.connectionState == ConnectionState.DISCONNECTED.code)
+        if (isTerminal) {
+            if (!terminalPublished.compareAndSet(false, true)) return
+        } else if (terminalPublished.get()) {
+            return
+        }
+        updateListeners(update)
+    }
 
     @VisibleForTesting
     internal var connectionDisposable: Disposable? = null
@@ -47,8 +59,11 @@ internal class DeviceConnector(
     internal val connection by lazyConnection
 
     private val connectionStatusUpdatesLazy = lazy {
-        device.observeConnectionStateChanges()
-            .startWith(device.connectionState)
+        val states = device.observeConnectionStateChanges()
+        // Once establishConnection has succeeded, a stale synchronous
+        // DISCONNECTED snapshot must not terminate the live attempt.
+        val initialState = device.connectionState
+        (if (initialState == RxBleConnection.RxBleConnectionState.DISCONNECTED) states else states.startWith(initialState))
             .map<ConnectionUpdate> { ConnectionUpdateSuccess(device.macAddress, it.toConnectionState().code) }
             .onErrorReturn {
                 ConnectionUpdateError(
@@ -58,7 +73,7 @@ internal class DeviceConnector(
                 )
             }
             .subscribe {
-                if (!disconnectRequested.get()) updateListeners.invoke(it)
+                if (!disconnectRequested.get()) publishUpdate(it)
             }
     }
     private val connectionStatusUpdates by connectionStatusUpdatesLazy
@@ -87,7 +102,7 @@ internal class DeviceConnector(
     }
 
     private fun sendDisconnectedUpdate(deviceId: String) {
-        updateListeners(ConnectionUpdateSuccess(deviceId, ConnectionState.DISCONNECTED.code))
+        publishUpdate(ConnectionUpdateSuccess(deviceId, ConnectionState.DISCONNECTED.code))
     }
 
     private fun disposeSubscriptions() {
@@ -101,7 +116,7 @@ internal class DeviceConnector(
 
         val shouldNotTimeout = connectionTimeout.value <= 0L
         connectionQueue.addToQueue(deviceId)
-        updateListeners(ConnectionUpdateSuccess(deviceId, ConnectionState.CONNECTING.code))
+        publishUpdate(ConnectionUpdateSuccess(deviceId, ConnectionState.CONNECTING.code))
 
         return waitUntilFirstOfQueue(deviceId)
             .switchMap { queue ->
@@ -132,19 +147,12 @@ internal class DeviceConnector(
                 }
                 connectionQueue.removeFromQueue(deviceId)
                 if (it is EstablishConnectionFailure) {
-                    updateListeners.invoke(ConnectionUpdateError(deviceId, it.errorMessage))
+                    publishUpdate(ConnectionUpdateError(deviceId, it.errorMessage))
                 }
             }
             .doOnError {
                 if (disconnectRequested.get()) return@doOnError
                 connectionQueue.removeFromQueue(deviceId)
-                updateListeners.invoke(
-                    ConnectionUpdateError(
-                        deviceId,
-                        it.message
-                            ?: "Unknown error",
-                    ),
-                )
             }
             .subscribe(
                 { connectDeviceSubject.onNext(it) },
