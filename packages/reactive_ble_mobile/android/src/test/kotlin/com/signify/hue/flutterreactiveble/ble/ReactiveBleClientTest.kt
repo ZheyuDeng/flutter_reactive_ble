@@ -103,6 +103,7 @@ class ReactiveBleClientTest {
 
         every { bleDevice.observeConnectionStateChanges() }.returns(Observable.just(RxBleConnection.RxBleConnectionState.CONNECTED))
         every { rxBleClient.getBleDevice(any()) }.returns(bleDevice)
+        every { deviceConnector.attemptId } returns 42L
         every { deviceConnector.connection }.returns(subject)
 
         subject.onNext(EstablishedConnection("test", rxConnection))
@@ -118,7 +119,7 @@ class ReactiveBleClientTest {
     inner class EstablishConnectionTest {
         @Test
         fun `should use deviceconnector when connecting to a device`() {
-            sut.connectToDevice("test", testTimeout)
+            assertThat(sut.connectToDevice("test", testTimeout)).isEqualTo(42L)
 
             verify(exactly = 1) { deviceConnector.connection }
         }

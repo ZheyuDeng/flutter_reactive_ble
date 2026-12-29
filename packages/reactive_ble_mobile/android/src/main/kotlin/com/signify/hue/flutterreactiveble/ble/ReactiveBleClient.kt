@@ -42,7 +42,7 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
     companion object {
         // The channel can subscribe after the connection starts. Retain the
         // latest update across background isolates so CONNECTING is not lost.
-        private val connectionUpdates: BehaviorSubject<ConnectionUpdate> =
+        private val connectionUpdates: BehaviorSubject<ConnectionEvent> =
             BehaviorSubject.create()
 
         lateinit var rxBleClient: RxBleClient
@@ -50,7 +50,7 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
         internal var activeConnections = mutableMapOf<String, DeviceConnector>()
     }
 
-    override val connectionUpdateSubject: BehaviorSubject<ConnectionUpdate>
+    override val connectionUpdateSubject: BehaviorSubject<ConnectionEvent>
         get() = connectionUpdates
 
     override fun initializeClient() {
@@ -105,21 +105,22 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
     override fun connectToDevice(
         deviceId: String,
         timeout: Duration,
-    ) {
+    ): Long {
+        val connector = getConnector(deviceId, timeout)
         allConnections.add(
-            getConnection(deviceId, timeout)
+            connector.connection
                 .subscribe({
                     // DeviceConnector publishes connection results exactly once.
                 }, { error ->
                     connectionUpdates.onNext(
-                        ConnectionUpdateError(
-                            deviceId,
-                            error?.message
-                                ?: "unknown error",
+                        ConnectionEvent(
+                            connector.attemptId,
+                            ConnectionUpdateError(deviceId, error.message ?: "unknown error"),
                         ),
                     )
                 }),
         )
+        return connector.attemptId
     }
 
     override fun disconnectDevice(deviceId: String) {
@@ -271,16 +272,13 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
         timeout: Duration,
     ) = DeviceConnector(device, timeout, connectionUpdates::onNext, connectionQueue)
 
-    private fun getConnection(
-        deviceId: String,
-        timeout: Duration = Duration(0, TimeUnit.MILLISECONDS),
-    ): Observable<EstablishConnectionResult> {
-        val device = rxBleClient.getBleDevice(deviceId)
-        val connector =
-            activeConnections.getOrPut(deviceId) { createDeviceConnector(device, timeout) }
+    private fun getConnector(deviceId: String, timeout: Duration) =
+        activeConnections.getOrPut(deviceId) {
+            createDeviceConnector(rxBleClient.getBleDevice(deviceId), timeout)
+        }
 
-        return connector.connection
-    }
+    private fun getConnection(deviceId: String): Observable<EstablishConnectionResult> =
+        getConnector(deviceId, Duration(0, TimeUnit.MILLISECONDS)).connection
 
     private fun executeWriteOperation(
         deviceId: String,

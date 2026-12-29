@@ -15,14 +15,19 @@ import io.reactivex.functions.Function
 import io.reactivex.subjects.BehaviorSubject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 internal class DeviceConnector(
     private val device: RxBleDevice,
     private val connectionTimeout: Duration,
-    private val updateListeners: (update: ConnectionUpdate) -> Unit,
+    private val updateListeners: (event: ConnectionEvent) -> Unit,
     private val connectionQueue: ConnectionQueue,
 ) {
+    // Capture the owner before any Rx or Flutter queue can delay its events.
+    val attemptId = nextAttemptId.incrementAndGet()
+
     companion object {
+        private val nextAttemptId = AtomicLong()
         private const val minTimeMsBeforeDisconnectingIsAllowed = 200L
         private const val delayMsAfterClearingCache = 300L
     }
@@ -41,7 +46,7 @@ internal class DeviceConnector(
         } else if (terminalPublished.get()) {
             return
         }
-        updateListeners(update)
+        updateListeners(ConnectionEvent(attemptId, update))
     }
 
     @VisibleForTesting

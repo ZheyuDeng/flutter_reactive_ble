@@ -53,7 +53,7 @@ class DeviceConnectorTest {
         every { connectionQueue.removeFromQueue(any()) }.returns(Unit)
 
         subject.onNext(listOf(device.macAddress))
-        sut = DeviceConnector(device, Duration(0L, TimeUnit.MILLISECONDS), updateListener, connectionQueue)
+        sut = DeviceConnector(device, Duration(0L, TimeUnit.MILLISECONDS), { updateListener(it.update) }, connectionQueue)
     }
 
     @AfterEach
@@ -168,6 +168,7 @@ class DeviceConnectorTest {
     fun timeoutReportsAnActiveAttemptAndDropsAReplacedAttempt() {
         val clock = TestScheduler()
         val undeliverables = mutableListOf<Throwable>()
+        val attempts = mutableListOf<Long>()
         val schedulerHandler = RxJavaPlugins.getComputationSchedulerHandler()
         val errorHandler = RxJavaPlugins.getErrorHandler()
         try {
@@ -182,13 +183,18 @@ class DeviceConnectorTest {
                     emitter.setCancellable { if (cancelDuringTimeout) subject.onNext(emptyList()) }
                     clock.advanceTimeBy(1, TimeUnit.SECONDS)
                 }
-                sut = DeviceConnector(device, Duration(1, TimeUnit.SECONDS), updateListener, connectionQueue)
+                sut = DeviceConnector(device, Duration(1, TimeUnit.SECONDS), { event ->
+                    if (event.update is ConnectionUpdateError) attempts.add(event.attemptId)
+                    updateListener(event.update)
+                }, connectionQueue)
                 sut.connection.test()
                 subject.onNext(listOf(deviceId))
+                assertThat(attempts.last()).isEqualTo(sut.attemptId)
             }
 
             expireConnection(false)
             expireConnection(true)
+            assertThat(attempts).containsNoDuplicates()
             assertThat(undeliverables).isEmpty()
             verify(exactly = 1) { updateListener.invoke(ConnectionUpdateError(deviceId, "Connection timed out")) }
             verify(exactly = 1) { updateListener.invoke(ConnectionUpdateError(deviceId, "Device is not in queue")) }
