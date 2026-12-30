@@ -4,6 +4,7 @@ import androidx.annotation.VisibleForTesting
 import com.polidea.rxandroidble2.RxBleConnection
 import com.polidea.rxandroidble2.RxBleCustomOperation
 import com.polidea.rxandroidble2.RxBleDevice
+import com.polidea.rxandroidble2.exceptions.BleAlreadyConnectedException
 import com.signify.hue.flutterreactiveble.model.ConnectionState
 import com.signify.hue.flutterreactiveble.model.toConnectionState
 import com.signify.hue.flutterreactiveble.utils.Duration
@@ -30,6 +31,10 @@ internal class DeviceConnector(
         private val nextAttemptId = AtomicLong()
         private const val minTimeMsBeforeDisconnectingIsAllowed = 200L
         private const val delayMsAfterClearingCache = 300L
+        private const val releaseRetryDelayMs = 50L
+
+        // Longer than the delayed release in disconnectDevice.
+        private const val releaseRetries = 20
     }
 
     private val connectDeviceSubject = BehaviorSubject.create<EstablishConnectionResult>()
@@ -176,6 +181,7 @@ internal class DeviceConnector(
         shouldNotTimeout: Boolean,
     ): Observable<EstablishConnectionResult> {
         val connection = rxBleDevice.establishConnection(shouldNotTimeout)
+            .retryWhen(::waitForReleasedLink)
             .map<EstablishConnectionResult> { EstablishedConnection(rxBleDevice.macAddress, it) }
         if (shouldNotTimeout) return connection
         // A timeout is a connection result, just like a reported GATT failure.
@@ -186,6 +192,20 @@ internal class DeviceConnector(
             Function<EstablishConnectionResult, Observable<Unit>> { Observable.never<Unit>() },
             Observable.just(EstablishConnectionFailure(rxBleDevice.macAddress, "Connection timed out")),
         )
+    }
+
+    // A link that is closed right after it came up is only released after a
+    // short delay (see disconnectDevice). RxAndroidBle rejects a new connection
+    // in that window, so wait for the release instead of failing this attempt.
+    private fun waitForReleasedLink(errors: Observable<Throwable>): Observable<Long> {
+        var retries = 0
+        return errors.flatMap { error ->
+            if (error is BleAlreadyConnectedException && retries++ < releaseRetries) {
+                Observable.timer(releaseRetryDelayMs, TimeUnit.MILLISECONDS)
+            } else {
+                Observable.error(error)
+            }
+        }
     }
 
     internal fun clearGattCache(): Completable =

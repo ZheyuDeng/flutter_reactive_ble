@@ -3,6 +3,7 @@ package com.signify.hue.flutterreactiveble.ble
 import com.google.common.truth.Truth.assertThat
 import com.polidea.rxandroidble2.RxBleConnection
 import com.polidea.rxandroidble2.RxBleDevice
+import com.polidea.rxandroidble2.exceptions.BleAlreadyConnectedException
 import com.signify.hue.flutterreactiveble.model.ConnectionState
 import com.signify.hue.flutterreactiveble.utils.Duration
 import io.mockk.MockKAnnotations
@@ -161,6 +162,50 @@ class DeviceConnectorTest {
         fun removeDeviceFromQueue() {
             sut.connection.test()
             verify(exactly = 1) { connectionQueue.removeFromQueue(deviceId) }
+        }
+    }
+
+    @Test
+    fun waitsForAClosingLinkToBeReleased() {
+        val clock = TestScheduler()
+        val schedulerHandler = RxJavaPlugins.getComputationSchedulerHandler()
+        try {
+            RxJavaPlugins.setComputationSchedulerHandler { clock }
+            var released = false
+            every { device.establishConnection(true) } returns
+                Observable.defer {
+                    if (released) Observable.just(connection) else Observable.error(BleAlreadyConnectedException(deviceId))
+                }
+            val observer = sut.connection.test()
+
+            clock.advanceTimeBy(200, TimeUnit.MILLISECONDS)
+            assertThat(observer.values()).isEmpty()
+            released = true
+            clock.advanceTimeBy(50, TimeUnit.MILLISECONDS)
+
+            assertThat(observer.values().single()).isInstanceOf(EstablishedConnection::class.java)
+            verify(exactly = 0) { updateListener.invoke(match { it is ConnectionUpdateError }) }
+        } finally {
+            RxJavaPlugins.setComputationSchedulerHandler(schedulerHandler)
+        }
+    }
+
+    @Test
+    fun reportsALinkThatStaysHeld() {
+        val clock = TestScheduler()
+        val schedulerHandler = RxJavaPlugins.getComputationSchedulerHandler()
+        try {
+            RxJavaPlugins.setComputationSchedulerHandler { clock }
+            every { device.establishConnection(true) } returns
+                Observable.error(BleAlreadyConnectedException(deviceId))
+            val observer = sut.connection.test()
+
+            clock.advanceTimeBy(2, TimeUnit.SECONDS)
+
+            assertThat(observer.values().single()).isInstanceOf(EstablishConnectionFailure::class.java)
+            verify(exactly = 1) { updateListener.invoke(match { it is ConnectionUpdateError }) }
+        } finally {
+            RxJavaPlugins.setComputationSchedulerHandler(schedulerHandler)
         }
     }
 
