@@ -39,6 +39,9 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
     private val connectionQueue = ConnectionQueue()
     private val allConnections = CompositeDisposable()
 
+    // Devices whose current connector was opened by connectToDevice.
+    private val connectRequested = mutableSetOf<String>()
+
     companion object {
         // The channel can subscribe after the connection starts. Retain the
         // latest update across background isolates so CONNECTING is not lost.
@@ -106,6 +109,14 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
         deviceId: String,
         timeout: Duration,
     ): Long {
+        // Only a live connector opened by connectToDevice can still report to
+        // Dart. One a GATT call opened on its own, or one that already ended,
+        // would leave this attempt without any event, not even its timeout.
+        val existing = activeConnections[deviceId]
+        if (existing != null && (deviceId !in connectRequested || existing.hasEnded)) {
+            disconnectDevice(deviceId)
+        }
+        connectRequested.add(deviceId)
         val connector = getConnector(deviceId, timeout)
         allConnections.add(
             connector.connection
@@ -126,11 +137,13 @@ open class ReactiveBleClient(private val context: Context) : BleClient {
     override fun disconnectDevice(deviceId: String) {
         activeConnections[deviceId]?.disconnectDevice(deviceId)
         activeConnections.remove(deviceId)
+        connectRequested.remove(deviceId)
     }
 
     override fun disconnectAllDevices() {
         val oldConnections = activeConnections.toMap()
         activeConnections.clear()
+        connectRequested.clear()
         oldConnections.forEach { (device, connector) -> connector.disconnectDevice(device) }
         // Event channels may be opened again. dispose() permanently rejects
         // every later connection subscription; clear() keeps the container usable.

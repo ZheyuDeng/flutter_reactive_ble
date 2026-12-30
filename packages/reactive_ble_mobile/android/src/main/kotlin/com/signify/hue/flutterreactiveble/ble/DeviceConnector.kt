@@ -38,6 +38,9 @@ internal class DeviceConnector(
     private val disconnectRequested = AtomicBoolean(false)
     private val terminalPublished = AtomicBoolean(false)
 
+    internal val hasEnded: Boolean
+        get() = terminalPublished.get()
+
     private fun publishUpdate(update: ConnectionUpdate) {
         val isTerminal = update is ConnectionUpdateError ||
             (update is ConnectionUpdateSuccess && update.connectionState == ConnectionState.DISCONNECTED.code)

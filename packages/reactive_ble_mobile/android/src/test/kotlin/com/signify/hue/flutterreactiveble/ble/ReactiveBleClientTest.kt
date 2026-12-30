@@ -104,6 +104,7 @@ class ReactiveBleClientTest {
         every { bleDevice.observeConnectionStateChanges() }.returns(Observable.just(RxBleConnection.RxBleConnectionState.CONNECTED))
         every { rxBleClient.getBleDevice(any()) }.returns(bleDevice)
         every { deviceConnector.attemptId } returns 42L
+        every { deviceConnector.hasEnded } returns false
         every { deviceConnector.connection }.returns(subject)
 
         subject.onNext(EstablishedConnection("test", rxConnection))
@@ -122,6 +123,23 @@ class ReactiveBleClientTest {
             assertThat(sut.connectToDevice("test", testTimeout)).isEqualTo(42L)
 
             verify(exactly = 1) { deviceConnector.connection }
+        }
+
+        @Test
+        fun `replaces a connector that a GATT call opened or that already ended`() {
+            every { deviceConnector.disconnectDevice(any()) } returns Unit
+            every { rxConnection.readRssi() } returns Single.just(-50)
+            sut.readRssi("test").test()
+
+            sut.connectToDevice("test", testTimeout)
+            verify(exactly = 1) { deviceConnector.disconnectDevice("test") }
+
+            sut.connectToDevice("test", testTimeout)
+            verify(exactly = 1) { deviceConnector.disconnectDevice("test") }
+
+            every { deviceConnector.hasEnded } returns true
+            sut.connectToDevice("test", testTimeout)
+            verify(exactly = 2) { deviceConnector.disconnectDevice("test") }
         }
 
         @Test
