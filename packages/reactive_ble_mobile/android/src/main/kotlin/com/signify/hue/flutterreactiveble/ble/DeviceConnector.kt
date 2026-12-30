@@ -38,6 +38,9 @@ internal class DeviceConnector(
     private val disconnectRequested = AtomicBoolean(false)
     private val terminalPublished = AtomicBoolean(false)
 
+    // Kept on the connector: connectors are shared by every client instance.
+    internal var openedByConnect = false
+
     internal val hasEnded: Boolean
         get() = terminalPublished.get()
 

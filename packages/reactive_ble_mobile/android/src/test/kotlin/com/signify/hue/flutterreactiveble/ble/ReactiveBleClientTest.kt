@@ -105,6 +105,9 @@ class ReactiveBleClientTest {
         every { rxBleClient.getBleDevice(any()) }.returns(bleDevice)
         every { deviceConnector.attemptId } returns 42L
         every { deviceConnector.hasEnded } returns false
+        var openedByConnect = false
+        every { deviceConnector.openedByConnect } answers { openedByConnect }
+        every { deviceConnector.openedByConnect = any() } answers { openedByConnect = firstArg() }
         every { deviceConnector.connection }.returns(subject)
 
         subject.onNext(EstablishedConnection("test", rxConnection))
