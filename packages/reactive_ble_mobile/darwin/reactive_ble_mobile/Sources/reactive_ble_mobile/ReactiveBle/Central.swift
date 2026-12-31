@@ -248,9 +248,15 @@ final class Central {
                 central.trace("state_changed", fields: ["state": state.rawValue])
                 if state != .poweredOn {
                     central.finishPendingRecoveries()
+                    // A retry queued behind a second cancel may have no active
+                    // task or timeout yet. End each waiting stream exactly once.
+                    var terminating = central.activePeripherals
+                    for id in central.pendingConnections.keys where terminating[id] == nil {
+                        terminating[id] = central.retiringConnections[id]
+                    }
                     central.pendingConnections.removeAll()
                     central.restoredPeripherals.removeAll()
-                    central.activePeripherals.forEach { id, peripheral in
+                    terminating.forEach { id, peripheral in
                         let error = Failure.notPoweredOn(actualState: state)
                         central.connectRegistry.updateTask(key: id) {
                             $0.handleConnectionChange(.disconnected(error))

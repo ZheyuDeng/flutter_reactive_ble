@@ -288,6 +288,21 @@ if !base {
             }
         }
     }
+    scenario("radio loss terminates a retry queued after a silent cancellation") { c, m, p in
+        try! c.connect(to: p.identifier, discover: .all, timeout: 5)
+        c.disconnect(from: p.identifier)
+        wait(2.2)
+        c.disconnect(from: p.identifier)
+        try! c.connect(to: p.identifier, discover: .all, timeout: 5)
+        let published = events.count
+        precondition(c.activePeripherals.isEmpty && m.connects.count == 1)
+        m.powered(.poweredOff)
+        precondition(events.count == published + 1, "Queued retry never received a terminal event")
+        m.powered(.poweredOn)
+        try! c.connect(to: p.identifier, discover: .all, timeout: 5)
+        m.connected(p)
+        precondition(m.connects.count == 2 && p.discoveryCalls == 1)
+    }
     scenario("a callback while idle consumes only its own cancellation") { c, m, p in
         for _ in 0..<2 {
             try! c.connect(to: p.identifier, discover: .all, timeout: 5)
