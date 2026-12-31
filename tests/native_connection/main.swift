@@ -288,6 +288,21 @@ if !base {
             }
         }
     }
+    scenario("a callback while idle consumes only its own cancellation") { c, m, p in
+        for _ in 0..<2 {
+            try! c.connect(to: p.identifier, discover: .all, timeout: 5)
+            c.disconnect(from: p.identifier)
+            wait(2.2)
+        }
+        m.failed(p) // First cancellation, before the next connect.
+        let published = events.count
+        try! c.connect(to: p.identifier, discover: .all, timeout: 5)
+        m.disconnected(p) // Second cancellation, after the next connect.
+        precondition(c.activePeripherals[p.identifier] === p && events.count == published,
+                     "Idle callback discarded the next cancellation")
+        m.connected(p)
+        precondition(p.discoveryCalls == 1)
+    }
     for bothLate in [false, true] {
         scenario("each silent cancel protects one handoff (bothLate=\(bothLate))") { c, m, p in
             func connect() { try! c.connect(to: p.identifier, discover: .all, timeout: 5) }

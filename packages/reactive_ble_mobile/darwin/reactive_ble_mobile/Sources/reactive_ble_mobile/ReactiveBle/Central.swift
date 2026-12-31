@@ -187,16 +187,27 @@ final class Central {
         }
     }
 
+    // One terminal callback acknowledges one cancellation, even while idle.
+    private func acknowledgeCancel(_ peripheral: CBPeripheral) -> Bool {
+        guard let count = unacknowledgedCancels.object(forKey: peripheral)?.intValue else { return false }
+        if count > 1 {
+            unacknowledgedCancels.setObject(NSNumber(value: count - 1), forKey: peripheral)
+        } else {
+            unacknowledgedCancels.removeObject(forKey: peripheral)
+        }
+        return true
+    }
+
     // CoreBluetooth reports a peripheral, not which connect attempt ended.
-    // Match terminal events to timed-out cancels oldest first. A newer
-    // cancellation still has its own callback or two-second check to run.
+    // Match terminal events to timed-out cancels oldest first.
     private func consumeLateTerminal(_ peripheral: CBPeripheral) -> Bool {
         let id = peripheral.identifier
-        guard let count = unacknowledgedCancels.object(forKey: peripheral)?.intValue else { return false }
-        unacknowledgedCancels.removeObject(forKey: peripheral)
         // A live link has no fallback timer. Its disconnect ends the chain.
-        if retiringConnections[id] != nil && silentCancelChecks[id] == nil { return false }
-        if count > 1 { unacknowledgedCancels.setObject(NSNumber(value: count - 1), forKey: peripheral) }
+        if retiringConnections[id] != nil && silentCancelChecks[id] == nil {
+            unacknowledgedCancels.removeObject(forKey: peripheral)
+            return false
+        }
+        guard acknowledgeCancel(peripheral) else { return false }
         if silentCancelChecks[id] != nil { return true }
         if peripheral.state == .connected { return true }
         guard connectRegistry.hasTask(key: id), state == .poweredOn else { return false }
@@ -261,7 +272,7 @@ final class Central {
                     if case .connected = change {
                         central.centralManager.cancelPeripheralConnection(peripheral)
                     } else {
-                        central.unacknowledgedCancels.removeObject(forKey: peripheral)
+                        _ = central.acknowledgeCancel(peripheral)
                     }
                     return
                 }
